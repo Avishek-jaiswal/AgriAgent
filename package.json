@@ -1,0 +1,9 @@
+
+{
+  "scripts": {
+    "dev": "concurrently \"npm --prefix frontend run dev -- --port 3001\" \"uvicorn backend.main:app --reload --port 8000\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}
