@@ -2,10 +2,11 @@
 from datetime import date
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import os
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Database imports
 from database.weather_history import (
@@ -18,6 +19,7 @@ from database.farm_database import (
     initialize_farm_database,
     register_farm,
     get_all_farms,
+    get_farm_analytics,
 )
 
 # Tool imports
@@ -30,13 +32,27 @@ from tools.agriculture_engine import analyze_crop_weather
 # --------------------------------------------------
 
 class FarmCreate(BaseModel):
-    farm_name: str = Field(min_length=1)
-    location: str = Field(min_length=1)
-    country: str = Field(min_length=1)
-    crop_type: str = Field(min_length=1)
-    land_area: float = Field(gt=0)
+    farm_name: str = Field(min_length=2, max_length=120)
+    location: str = Field(min_length=2, max_length=120)
+    country: str = Field(min_length=2, max_length=80)
+    crop_type: str = Field(min_length=2, max_length=80)
+    land_area: float = Field(gt=0, le=100000)
     planting_date: date
     growth_stage: str = "Planned"
+
+    @field_validator(
+        "farm_name",
+        "location",
+        "country",
+        "crop_type",
+        "growth_stage",
+    )
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Field cannot be blank")
+        return value
 
 
 # --------------------------------------------------
@@ -69,8 +85,12 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:3001",
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ALLOWED_ORIGINS",
+            "http://localhost:3000,http://localhost:3001",
+        ).split(",")
+        if origin.strip()
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -107,8 +127,16 @@ def health():
 # --------------------------------------------------
 
 @app.get("/api/weather")
-def weather(location: str = "Bengaluru"):
+def weather(
+    location: str = Query(
+        default="Bengaluru",
+        min_length=2,
+        max_length=120,
+        pattern=r"^[^<>{};]+$",
+    ),
+):
 
+    location = location.strip()
     result = get_weather(location)
 
     if "error" in result:
@@ -141,9 +169,11 @@ def weather_history(
 
 @app.get("/api/agriculture/advisory")
 def agriculture_advisory(
-    location: str = "Gaur",
-    crop: str = "rice",
+    location: str = Query(default="Gaur", min_length=2, max_length=120),
+    crop: str = Query(default="rice", min_length=2, max_length=80),
 ):
+    location = location.strip()
+    crop = crop.strip()
 
     # Get weather information
     weather_data = get_weather(location)
@@ -205,11 +235,42 @@ def create_farm(farm: FarmCreate):
 # --------------------------------------------------
 
 @app.get("/api/farms")
-def list_farms():
+def list_farms(limit: int = Query(default=100, ge=1, le=500)):
 
-    farms = get_all_farms()
+    farms = get_all_farms(limit)
 
     return {
         "total_farms": len(farms),
         "farms": farms,
+    }
+
+
+@app.get("/api/analytics")
+def dashboard_analytics():
+    weather_history = get_weather_history(100)
+    farms = get_all_farms(500)
+    farm_analytics = get_farm_analytics()
+
+    if weather_history:
+        temperatures = [row["temperature_c"] for row in weather_history]
+        rainfall = [row["precipitation_mm"] for row in weather_history]
+        humidity = [row["humidity_percent"] for row in weather_history]
+        weather_analytics = {
+            "average_temperature_c": round(sum(temperatures) / len(temperatures), 1),
+            "average_rainfall_mm": round(sum(rainfall) / len(rainfall), 1),
+            "average_humidity_percent": round(sum(humidity) / len(humidity), 1),
+            "records": len(weather_history),
+        }
+    else:
+        weather_analytics = {
+            "average_temperature_c": None,
+            "average_rainfall_mm": None,
+            "average_humidity_percent": None,
+            "records": 0,
+        }
+
+    return {
+        "weather": weather_analytics,
+        "farms": farm_analytics,
+        "locations": len({row["location"] for row in weather_history}),
     }

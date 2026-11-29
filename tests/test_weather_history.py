@@ -80,6 +80,36 @@ class WeatherHistoryTests(unittest.TestCase):
         self.assertEqual(history_response.status_code, 200)
         self.assertEqual(history_response.json()["history"], [])
 
+    def test_invalid_query_parameters_are_rejected(self) -> None:
+        with TestClient(app) as client:
+            short_location = client.get(
+                "/api/weather",
+                params={"location": "A"},
+            )
+            excessive_limit = client.get(
+                "/api/weather/history",
+                params={"limit": 101},
+            )
+
+        self.assertEqual(short_location.status_code, 422)
+        self.assertEqual(excessive_limit.status_code, 422)
+
+    def test_invalid_farm_payload_is_rejected(self) -> None:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/farms",
+                json={
+                    "farm_name": " ",
+                    "location": "Gaur",
+                    "country": "Nepal",
+                    "crop_type": "rice",
+                    "land_area": 0,
+                    "planting_date": "2026-11-29",
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

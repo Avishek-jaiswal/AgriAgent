@@ -27,6 +27,10 @@ def initialize_database() -> None:
                     created_at TEXT NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_weather_history_created_at
+                ON weather_history(created_at DESC)
+            """)
 
 
 def record_weather_search(weather: dict[str, Any]) -> None:
